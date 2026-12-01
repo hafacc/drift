@@ -1,5 +1,7 @@
 <script lang="ts">
   import { appName, appStoreUrl, playStoreUrl } from "#lib/app.ts";
+  import PageHead from "#lib/PageHead.svelte";
+  import { siteDescription } from "#lib/site.ts";
 
   // the dial walks through the apps' modes, each in its own color
   const modes = [
@@ -23,13 +25,13 @@
   });
 </script>
 
-<svelte:head>
-  <title>{appName}</title>
-  <meta
-    name="description"
-    content="Control your Midea air conditioner on Android, iPhone and Mac."
-  >
-</svelte:head>
+<PageHead
+  meta={{
+    path: "/",
+    title: `${appName}: local control for Midea air conditioners`,
+    description: siteDescription,
+  }}
+/>
 
 <div class="page" style:--accent={mode.color}>
   <main>

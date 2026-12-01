@@ -1,10 +1,15 @@
 <script lang="ts">
   import { appName } from "#lib/app.ts";
+  import PageHead from "#lib/PageHead.svelte";
 </script>
 
-<svelte:head>
-  <title>{appName} privacy policy</title>
-</svelte:head>
+<PageHead
+  meta={{
+    path: "/privacy",
+    title: `${appName} privacy policy`,
+    description: `${appName} collects no data about you. How the app talks to your air conditioner, and what it sends to Midea's cloud during setup.`,
+  }}
+/>
 
 <main class="mx-auto max-w-2xl px-4 py-12 leading-relaxed sm:py-16">
   <a class="text-sm text-zinc-500 underline dark:text-zinc-400" href="/"

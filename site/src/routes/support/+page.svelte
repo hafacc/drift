@@ -1,10 +1,15 @@
 <script lang="ts">
   import { appName } from "#lib/app.ts";
+  import PageHead from "#lib/PageHead.svelte";
 </script>
 
-<svelte:head>
-  <title>{appName} support</title>
-</svelte:head>
+<PageHead
+  meta={{
+    path: "/support",
+    title: `${appName} support`,
+    description: `How to reach ${appName} support, what you need to use the app, and what to try if setup can't find your air conditioner.`,
+  }}
+/>
 
 <main class="mx-auto max-w-2xl px-4 py-12 leading-relaxed sm:py-16">
   <a class="text-sm text-zinc-500 underline dark:text-zinc-400" href="/"
