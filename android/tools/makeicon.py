@@ -124,9 +124,8 @@ TOP_FACE = rounded_rect(BODY_LEFT, BODY_TOP, BODY_RIGHT, LIP_TOP, BODY_RADIUS, 0
 LIP_FACE = rounded_rect(BODY_LEFT, LIP_TOP, BODY_RIGHT, BODY_BOTTOM, 0, BODY_RADIUS)
 
 STREAM_WIDTH = 3.6
-# where each stream breaks into a near and a far dash
+# where each stream turns from its near part to its fainter far part
 STREAM_SPLIT = 0.56
-STREAM_GAP = 0.16
 STREAMS: tuple[tuple[Point, Point, Point, Point], ...] = (
     ((41.5, 61.0), (40.0, 67.0), (38.0, 73.0), (36.0, 79.0)),
     ((54.0, 61.0), (54.0, 67.0), (54.0, 73.0), (54.0, 79.0)),
@@ -134,14 +133,21 @@ STREAMS: tuple[tuple[Point, Point, Point, Point], ...] = (
 )
 
 
-def stream_dashes() -> list[tuple[str, str]]:
-    """Each stream's near and far dash, with a gap between them."""
-    dashes: list[tuple[str, str]] = []
+def stream_shapes(near_opacity: float, far_opacity: float) -> list[Shape]:
+    """Each stream drawn whole at the far opacity, then its near part over it.
+
+    Drawing the near part over the whole stream, rather than two dashes end to end, keeps
+    their round caps from overlapping into a brighter spot where they meet. The near part's
+    own opacity is set so the two stacked come to ``near_opacity``.
+    """
+    stacked = round(1 - (1 - near_opacity) / (1 - far_opacity), 2)
+    shapes: list[Shape] = []
     for stream in STREAMS:
         near, _ = split_cubic(stream, STREAM_SPLIT)
-        _, far = split_cubic(stream, STREAM_SPLIT + STREAM_GAP)
-        dashes.append((near, far))
-    return dashes
+        whole, _ = split_cubic(stream, 1.0)
+        shapes.append(Shape(whole, WHITE, far_opacity, STREAM_WIDTH))
+        shapes.append(Shape(near, WHITE, stacked, STREAM_WIDTH))
+    return shapes
 
 
 def foreground() -> list[Shape]:
@@ -152,10 +158,7 @@ def foreground() -> list[Shape]:
         Shape(SLOT_PATH, SLOT),
         Shape(LED_PATH, LED),
     ]
-    for near, far in stream_dashes():
-        shapes.append(Shape(near, WHITE, 0.85, STREAM_WIDTH))
-        shapes.append(Shape(far, WHITE, 0.45, STREAM_WIDTH))
-    return shapes
+    return shapes + stream_shapes(0.85, 0.45)
 
 
 def monochrome() -> list[Shape]:
@@ -164,10 +167,7 @@ def monochrome() -> list[Shape]:
         Shape(TOP_FACE + LED_PATH, WHITE, 1.0, fill_rule="evenodd"),
         Shape(LIP_FACE + SLOT_PATH, WHITE, 0.6, fill_rule="evenodd"),
     ]
-    for near, far in stream_dashes():
-        shapes.append(Shape(near, WHITE, 0.75, STREAM_WIDTH))
-        shapes.append(Shape(far, WHITE, 0.35, STREAM_WIDTH))
-    return shapes
+    return shapes + stream_shapes(0.75, 0.35)
 
 
 def vector_drawable(shapes: list[Shape]) -> str:
