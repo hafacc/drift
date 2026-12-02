@@ -7,7 +7,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 output="${1:-$HOME/Desktop/drift-demo.mp4}"
-sim="${DRIFT_SIM:-C0E59A0B-B73E-45A2-BB4C-C978319B4EEB}"
+sim="${DRIFT_SIM:-8045C913-5055-4688-AE8F-464133E515DF}"
 build="${TMPDIR:-/tmp}/drift-demo-build"
 
 xcrun simctl boot "$sim" 2>/dev/null || true
