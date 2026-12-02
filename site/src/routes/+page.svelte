@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { appName, appStoreUrl, playStoreUrl } from "#lib/app.ts";
+  import {
+    appName,
+    appStoreUrl,
+    betaGroupUrl,
+    playStoreUrl,
+    playTestingUrl,
+  } from "#lib/app.ts";
   import PageHead from "#lib/PageHead.svelte";
   import { siteDescription } from "#lib/site.ts";
 
@@ -13,8 +19,26 @@
   const high = 30;
 
   let index = $state(0);
+  let betaDialog: HTMLDialogElement;
   const mode = $derived(modes[index]);
   const fraction = $derived((mode.temp - low) / (high - low));
+
+  // every beta link points at #beta, which hafa.cc also links to
+  $effect(() => {
+    const openOnHash = () => {
+      if (location.hash === "#beta" && !betaDialog.open) betaDialog.showModal();
+    };
+    openOnHash();
+    addEventListener("hashchange", openOnHash);
+    return () => removeEventListener("hashchange", openOnHash);
+  });
+
+  // drop the hash so the same link opens the dialog again
+  function clearBetaHash() {
+    if (location.hash === "#beta") {
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+  }
 
   $effect(() => {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -78,19 +102,14 @@
       </p>
     </div>
     <div class="stores">
-      {#if !playStoreUrl && !appStoreUrl}
-        <p class="soon">Coming soon</p>
-      {/if}
-      {#if playStoreUrl}
-        <a class="store" href={playStoreUrl}>
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d="M4 2.8v18.4c0 .5.5.8.9.6l16-9.2c.4-.2.4-.9 0-1.1L4.9 2.2c-.4-.2-.9.1-.9.6z"
-            />
-          </svg>
-          Android
-        </a>
-      {/if}
+      <a class="store" href={playStoreUrl ?? "#beta"}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M4 2.8v18.4c0 .5.5.8.9.6l16-9.2c.4-.2.4-.9 0-1.1L4.9 2.2c-.4-.2-.9.1-.9.6z"
+          />
+        </svg>
+        {playStoreUrl ? "Android" : "Android beta"}
+      </a>
       {#if appStoreUrl}
         <a class="store" href={appStoreUrl}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -100,6 +119,8 @@
           </svg>
           iPhone and Mac
         </a>
+      {:else}
+        <p class="soon">iPhone and Mac coming soon</p>
       {/if}
     </div>
   </main>
@@ -107,6 +128,39 @@
     <a href="/support">Support</a>
     <a href="/privacy">Privacy</a>
   </footer>
+  <dialog
+    id="beta"
+    class="beta"
+    aria-labelledby="beta-title"
+    bind:this={betaDialog}
+    onclose={clearBetaHash}
+  >
+    <h2 id="beta-title">Join the Android beta</h2>
+    <p>
+      {appName}
+      for Android is in testing on Google Play, and anyone can join.
+    </p>
+    <ol>
+      <li>
+        Join the
+        <a href={betaGroupUrl} target="_blank" rel="noopener"
+          >hafa-beta Google Group</a
+        >
+        with the Google account you use on Google Play. If the group shows as
+        unavailable, sign in to Google first.
+      </li>
+      <li>
+        Open the
+        <a href={playTestingUrl} target="_blank" rel="noopener"
+          >{appName} testing page</a
+        >, tap "Become a tester", then install {appName} from the Google Play
+        link there.
+      </li>
+    </ol>
+    <form method="dialog">
+      <button type="submit">Done</button>
+    </form>
+  </dialog>
 </div>
 
 <style>
@@ -246,6 +300,63 @@
   }
   footer a {
     color: inherit;
+  }
+  .beta {
+    width: min(420px, calc(100vw - 32px));
+    margin: auto;
+    padding: 24px;
+    border: 0;
+    border-radius: 20px;
+    background: var(--bg);
+    color: var(--fg);
+    line-height: 1.5;
+  }
+  .beta::backdrop {
+    background: rgb(0 0 0 / 0.4);
+  }
+  .beta h2 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+  }
+  .beta p {
+    margin: 8px 0 0;
+    color: var(--muted);
+    font-size: 15px;
+  }
+  .beta ol {
+    margin: 16px 0 0;
+    padding-left: 22px;
+    list-style: decimal;
+    font-size: 15px;
+  }
+  .beta li + li {
+    margin-top: 10px;
+  }
+  .beta ol a {
+    color: var(--accent);
+    font-weight: 500;
+  }
+  .beta form {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 20px;
+  }
+  .beta button {
+    padding: 10px 20px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--fg);
+    color: var(--bg);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .beta ol a:focus-visible,
+  .beta button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
   }
   @media (prefers-reduced-motion: reduce) {
     .arc,
