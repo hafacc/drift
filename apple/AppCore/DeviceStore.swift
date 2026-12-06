@@ -490,10 +490,20 @@ final class DeviceStore {
   func apply(_ change: @escaping @Sendable (inout SetState) -> Void) {
     let beep = beepEnabled
     if let lastState {
-      // Predict by running the change over the same seed the command will use.
-      var set = SetState(from: lastState)
-      change(&set)
       expect { shown in
+        // Predict over what's shown, not the bare reading: the reading may predate a change
+        // still settling, and predicting from it would undo that change on screen.
+        var set = SetState(from: lastState)
+        set.powerOn = shown.powerOn
+        set.targetTemperature = shown.targetTemperature
+        set.mode = shown.mode
+        set.fanSpeed = shown.fanSpeed
+        set.eco = shown.eco
+        set.turbo = shown.turbo
+        if shown.swingOn != (set.swingMode != .off) {
+          set.swingMode = shown.swingOn ? .vertical : .off
+        }
+        change(&set)
         shown.powerOn = set.powerOn
         shown.targetTemperature = set.targetTemperature
         shown.mode = set.mode
