@@ -8,7 +8,6 @@ import io.hafa.mideakt.ACState
 import io.hafa.mideakt.DeviceCredentials
 import io.hafa.mideakt.FanSpeed
 import io.hafa.mideakt.OperationalMode
-import io.hafa.mideakt.SetState
 import io.hafa.mideakt.SwingMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -28,6 +27,8 @@ data class UiState(
     val nickname: String = "",
     val state: ACState? = null,
     val targetOverride: Double? = null,
+    /** A change shown before a reading confirms it. */
+    val pending: PendingChange? = null,
     val beepEnabled: Boolean = true,
     val busy: Boolean = false,
     // Set while a refresh from [DeviceViewModel.refresh] runs, for the pull-to-refresh indicator.
@@ -40,9 +41,13 @@ data class UiState(
     val displayName: String
         get() = nickname.ifBlank { discoveredName.ifBlank { "AC" } }
 
-    /** Shown setpoint: the pending (optimistic) value while adjusting, else live. */
+    /** What the controls render: the reading with any change still settling laid over it. */
+    val displayed: ACState?
+        get() = displayedState(state, pending)
+
+    /** Shown setpoint: the pending (optimistic) value while adjusting, else the displayed one. */
     val displayedTarget: Double?
-        get() = targetOverride ?: state?.targetTemperature
+        get() = targetOverride ?: displayed?.targetTemperature
 }
 
 /**
@@ -180,10 +185,16 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun apply(change: (SetState) -> Unit) = launchAction { devices.apply(change) }
+    /** Show [change] at once, then send it to the AC. */
+    fun apply(change: (ControlSettings) -> Unit) {
+        expect { shown -> PredictedSettings(shown).also(change).state }
+        launchAction { devices.apply { command -> change(CommandSettings(command)) } }
+    }
+
     /** Flip the AC's display from the shown reading. */
     fun toggleDisplay() {
-        val displayOn = !(_ui.value.state?.displayOn ?: return)
+        val displayOn = !(_ui.value.displayed?.displayOn ?: return)
+        expect { it.copy(displayOn = displayOn) }
         launchAction { devices.setDisplay(displayOn) }
     }
 
@@ -207,7 +218,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         temperatureJob?.cancel()
         temperatureJob = viewModelScope.launch {
             delay(600)
-            applyReach(devices.apply { it.targetTemperature = target })
+            expect { it.copy(targetTemperature = target) }
+            applyReach(devices.apply { it.targetTemperature = target }, isChange = true)
             // Only clear if a newer adjustment hasn't superseded this one.
             if (_ui.value.targetOverride == target) _ui.update { it.copy(targetOverride = null) }
         }
@@ -249,23 +261,42 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         pollJob = null
     }
 
-    /** Run a user-initiated op: show busy, then reflect the reachability result. */
+    /** Run a user-initiated change: show busy, then reflect the reachability result. */
     private fun launchAction(operation: suspend () -> Reachability) {
         viewModelScope.launch {
             _ui.update { it.copy(busy = true) }
-            applyReach(operation())
+            applyReach(operation(), isChange = true)
         }
     }
 
-    private fun applyReach(reach: Reachability) {
+    /**
+     * Show a change at once rather than the reading that predates it, which would snap the
+     * control back under the user's hand. Layered onto what's displayed now, so a second
+     * change doesn't drop a first one still settling.
+     */
+    private fun expect(change: (ACState) -> ACState) {
+        _ui.update { ui ->
+            val shown = ui.displayed ?: return@update ui
+            ui.copy(pending = PendingChange.predict(shown, System.currentTimeMillis(), change))
+        }
+    }
+
+    /** The pending change left after [reading]: dropped once the reading settles it. */
+    private fun UiState.pendingAfter(reading: ACState): PendingChange? =
+        pending?.takeUnless { it.settledBy(reading, System.currentTimeMillis()) }
+
+    /** Reflect a reach's result; a change that didn't reach the AC stops being shown. */
+    private fun applyReach(reach: Reachability, isChange: Boolean = false) {
         _ui.update {
             when (reach) {
-                is Reachability.Online ->
-                    it.copy(state = reach.state, busy = false, connection = Connection.Connected)
-                is Reachability.NoWifi ->
-                    it.copy(busy = false, connection = Connection.NoWifi)
-                else ->
-                    it.copy(busy = false, connection = Connection.Disconnected)
+                is Reachability.Online -> it.copy(
+                    state = reach.state,
+                    pending = it.pendingAfter(reach.state),
+                    busy = false,
+                    connection = Connection.Connected,
+                )
+                is Reachability.NoWifi -> it.copy(busy = false, connection = Connection.NoWifi).withdrawnIf(isChange)
+                else -> it.copy(busy = false, connection = Connection.Disconnected).withdrawnIf(isChange)
             }
         }
         // A user action just changed (or confirmed) the state — repaint the widget off
@@ -279,7 +310,11 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         val changed = reach is Reachability.Online && reach.state != _ui.value.state
         _ui.update {
             when (reach) {
-                is Reachability.Online -> it.copy(state = reach.state, connection = Connection.Connected)
+                is Reachability.Online -> it.copy(
+                    state = reach.state,
+                    pending = it.pendingAfter(reach.state),
+                    connection = Connection.Connected,
+                )
                 is Reachability.NoWifi -> it.copy(connection = Connection.NoWifi)
                 else -> it.copy(connection = Connection.Disconnected)
             }
@@ -288,6 +323,10 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         // toggled the unit elsewhere) — not every poll tick.
         if (changed) repaintWidget()
     }
+
+    /** This state without its pending change and setpoint, when [withdraw] holds. */
+    private fun UiState.withdrawnIf(withdraw: Boolean): UiState =
+        if (withdraw) copy(pending = null, targetOverride = null) else this
 
     private fun repaintWidget() {
         viewModelScope.launch { DriftWidget().updateAll(getApplication()) }
