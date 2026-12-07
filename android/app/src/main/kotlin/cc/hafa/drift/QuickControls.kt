@@ -135,7 +135,7 @@ private fun QuickControlsCard(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             QuickControlsHeader(ui, actions, onOpenApp)
-            val state = ui.state
+            val state = ui.displayed
             when {
                 ui.needsSetup -> setupPanel()
                 state == null -> Box(
@@ -175,7 +175,7 @@ private fun QuickControlsCard(
 
 @Composable
 private fun QuickControlsHeader(ui: UiState, actions: ControlActions, onOpenApp: () -> Unit) {
-    val state = ui.state
+    val state = ui.displayed
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,

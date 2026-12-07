@@ -116,7 +116,6 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import io.hafa.mideakt.ACState
 import io.hafa.mideakt.FanSpeed
 import io.hafa.mideakt.OperationalMode
-import io.hafa.mideakt.SetState
 import io.hafa.mideakt.SwingMode
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -365,7 +364,7 @@ private fun RetryCountdown(retryAt: Long) {
 @Suppress("LongParameterList")
 internal class ControlActions(
     val onNickname: (String) -> Unit,
-    val onApply: ((SetState) -> Unit) -> Unit,
+    val onApply: ((ControlSettings) -> Unit) -> Unit,
     val onAdjustTemp: (Int) -> Unit,
     val onSetTemp: (Double) -> Unit,
     val onToggleDisplay: () -> Unit,
@@ -377,7 +376,7 @@ internal class ControlActions(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ControlScreen(ui: UiState, actions: ControlActions) {
-    val state = ui.state
+    val state = ui.displayed
     Column(modifier = Modifier.fillMaxSize()) {
         ControlTopBar(ui, actions)
         PullToRefreshBox(
@@ -536,7 +535,7 @@ private fun StaleNotice(reason: String) {
 
 @Composable
 private fun ControlTopBar(ui: UiState, actions: ControlActions) {
-    val state = ui.state
+    val state = ui.displayed
     Row(
         modifier = Modifier.fillMaxWidth().height(64.dp).padding(start = 20.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
