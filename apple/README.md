@@ -70,7 +70,7 @@ cd apple && xcodegen generate
 
 The `tests` workflow in Xcode Cloud (below) fails on any formatting difference:
 ```
-cd apple && make lint
+cd apple && swift format lint --recursive --strict App AppCore Shared Widget WidgetCore iOSApp iOSWidget Tests
 ```
 `swift format --in-place --recursive` with the same folders fixes what it can. The check is in
 `ci_scripts/ci_post_clone.sh`, which also fails when `Drift.xcodeproj` isn't what
