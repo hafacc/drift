@@ -69,6 +69,12 @@ struct ACProvider: @MainActor TimelineProvider {
       sending: SharedStore.widgetIsSending(within: Self.sendingTimeout))
     let nextUpdate = Calendar.current.date(byAdding: .minute, value: 15, to: Date())!
     var entries = [entry]
+    // The press reloads the widget when it ends, unless the extension was killed first.
+    if entry.sending {
+      entries.append(
+        ACEntry(
+          date: entry.date + Self.sendingTimeout, snapshot: snapshot, hasDevice: device != nil))
+    }
     let appIsLive = SharedStore.appIsLive(within: Self.liveFetchStaleAfter)
     // Redraw as greyed-out at the moment the reading goes stale, not at the next refresh.
     // Not while the app is connected: it keeps the snapshot current, but its reloads count
