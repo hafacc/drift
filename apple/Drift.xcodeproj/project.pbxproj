@@ -369,7 +369,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					50A0CCC2E8C96C468D93CEF8 = {
 						DevelopmentTeam = N5L2AL4B83;
@@ -871,7 +871,7 @@
 			repositoryURL = "https://github.com/hafacc/MideaKit";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 0.5.1;
+				minimumVersion = 0.6.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
