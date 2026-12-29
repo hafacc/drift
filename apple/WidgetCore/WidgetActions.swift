@@ -123,8 +123,8 @@ struct ACProvider: @MainActor TimelineProvider {
       do {
         let deadline = start + fetchBudget
         let live = try await withTimeout(seconds: fetchBudget) {
-          try await WidgetReach.run(device, deadline: deadline) { credentials in
-            try await DeviceService.fetchSnapshot(credentials, displayName: device.displayName)
+          try await WidgetReach.run(device, deadline: deadline) { device in
+            try await DeviceService.fetchSnapshot(device)
           }
         }
         widgetLog.info(
@@ -175,17 +175,17 @@ enum WidgetReach {
   /// search for the AC by its id, save a new address, and run `operation` there.
   static func run<Result: Sendable>(
     _ device: StoredDevice, deadline: Date,
-    _ operation: @Sendable (DeviceCredentials) async throws -> Result
+    _ operation: @Sendable (StoredDevice) async throws -> Result
   ) async throws -> Result {
     do {
-      return try await operation(device.credentials)
+      return try await operation(device)
     } catch {
       let searchTime = min(searchSeconds, deadline.timeIntervalSinceNow - minimumSearchSeconds)
       guard searchTime >= minimumSearchSeconds,
         let moved = await relocate(device, timeout: searchTime),
         deadline.timeIntervalSinceNow >= reconnectSeconds
       else { throw error }
-      return try await operation(moved.credentials)
+      return try await operation(moved)
     }
   }
 
@@ -194,7 +194,7 @@ enum WidgetReach {
   private static func relocate(_ device: StoredDevice, timeout: TimeInterval) async
     -> StoredDevice?
   {
-    guard let found = await DeviceSearch.relocate(device.credentials, timeout: timeout),
+    guard let found = await DeviceSearch.relocate(device, timeout: timeout),
       // Forgotten, or set up again, while the search listened.
       var moved = SharedStore.loadDevice(), moved.credentials.id == device.credentials.id
     else { return nil }
@@ -271,10 +271,8 @@ enum WidgetCommandRunner {
     do {
       let deadline = start + ACProvider.fetchBudget
       let applied = try await withTimeout(seconds: ACProvider.fetchBudget) {
-        try await WidgetReach.run(device, deadline: deadline) { credentials in
-          try await DeviceService.apply(credentials, displayName: device.displayName) {
-            set in command.apply(to: &set)
-          }
+        try await WidgetReach.run(device, deadline: deadline) { device in
+          try await DeviceService.apply(device) { set in command.apply(to: &set) }
         }
       }
       widgetLog.info(

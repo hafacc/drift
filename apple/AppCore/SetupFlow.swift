@@ -65,9 +65,15 @@ struct CloudAccount {
   /// The account's password.
   var password = ""
 
-  /// Whether both fields are filled in.
+  /// Whether this is the demo account, which opens a simulated AC and needs no password.
+  var isDemo: Bool {
+    email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "demo"
+  }
+
+  /// Whether setup can start: both fields are filled in, or it's the demo account.
   var isComplete: Bool {
-    !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+    isDemo
+      || !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
   }
 }
 

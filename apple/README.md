@@ -109,6 +109,10 @@ fields shared by iPhone and Mac (name, subtitle, URLs), `ios/` and `macos/` each
 platform's description and keywords, `review_notes.txt` the App Review
 notes, and `screenshots/` the framed screenshots. Nothing uploads them; paste them in.
 
+App Review has no AC, so entering `demo` as the email on the Set Up screen, with any password
+or none, opens a simulated one (`Shared/SimulatedAC.swift`) that never uses the network. In
+App Store Connect's App Review Information, give the user name `demo` and the password `demo`.
+
 Screenshots: a debug build launched with `-DriftScreenshot cool` (or heat, dry, fan, auto)
 shows a fixed reading with no AC; on the Mac, adding `-DriftScreenshotFile YES` writes its
 window to standard output as a base64 PNG (`open -n --stdout <file> Drift.app --args …`).
