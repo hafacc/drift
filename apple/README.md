@@ -15,6 +15,7 @@ Widget/        The macOS widget's views
 iOSWidget/     The iOS widgets and Control Center control
 WidgetCore/    Both widget extensions' timeline, buttons and intents
 Shared/        Code compiled into every target (Keychain, Snapshot, DeviceService)
+ci_scripts/    What Xcode Cloud runs after cloning
 project.yml    xcodegen spec → Drift.xcodeproj (points at the MideaKit package)
 ```
 
@@ -65,16 +66,41 @@ grants it, add `com.apple.developer.networking.multicast` (true) to
 cd apple && xcodegen generate
 ```
 
+## Linting
+
+The `tests` workflow in Xcode Cloud (below) fails on any formatting difference:
+```
+cd apple && make lint
+```
+`swift format --in-place --recursive` with the same folders fixes what it can. The check is in
+`ci_scripts/ci_post_clone.sh`, which also fails when `Drift.xcodeproj` isn't what
+`project.yml` generates.
+
+## Tests (Xcode Cloud)
+
+GitHub only waits for the results. The tests run in an Xcode Cloud workflow set up in App
+Store Connect:
+
+- name `tests`
+- start conditions: every pull request change and every change to `main`, with no file
+  filter, because a release looks up the result of main's tip whatever it touched
+- auto-cancel off for `main`, so that each of its commits gets a result
+- two Test actions with scheme `Drift`: platform macOS and platform iOS
+
+`.github/workflows/apple.yml` looks on the exact commit for the checks
+`Drift | tests | Test - macOS` and `Drift | tests | Test - iOS`, and fails if either failed
+or never ran, so renaming the workflow or an action breaks it.
+
 ## Releases (Xcode Cloud)
 
 `Config/Versions.xcconfig` is the project's base configuration and holds
 `MARKETING_VERSION` per platform, each shared by that platform's app and widget; keep it
 out of `project.yml`'s settings, which would override it.
 `.github/workflows/macos-cut.yml` and `ios-cut.yml` (run by hand with patch/minor/major,
-or `cut.yml` for every app) run the Apple job of `build.yml` on main's tip, bump that
+or `cut.yml` for every app) wait for the `tests` results of main's tip, bump that
 platform's lines, commit and tag `macos-v<version>` or `ios-v<version>`. Xcode Cloud
 builds the archive from the tag, so it uses the committed `Drift.xcodeproj`: regenerate and commit it after
-every `project.yml` change (`build.yml` fails when the two differ).
+every `project.yml` change (the `tests` workflow fails when the two differ).
 
 ## App Store listing
 

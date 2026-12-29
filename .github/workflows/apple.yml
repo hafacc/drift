@@ -1,12 +1,14 @@
-# Test and build the macOS and iOS apps. Run by build.yml when a change touches apple/, and
-# by macos-cut.yml and ios-cut.yml before they release.
+# Wait for Xcode Cloud's tests of the macOS and iOS apps, and pass or fail with them; they run
+# there because GitHub's Macs are often all taken. Run by build.yml when a change touches
+# apple/, and by macos-cut.yml and ios-cut.yml before they release. The `tests` workflow is set
+# up in App Store Connect; apple/README.md has its settings.
 name: apple
 
 on:
   workflow_call:
     inputs:
       ref:
-        description: commit to test; the caller's own when empty
+        description: commit or branch whose tests to wait for; the caller's own commit when empty
         type: string
         default: ""
     outputs:
@@ -15,41 +17,72 @@ on:
         value: ${{ jobs.apple.outputs.sha }}
 
 permissions:
-  contents: read
+  contents: read # look up the ref's commit
+  checks: read # see Xcode Cloud's results
 
 jobs:
   apple:
     outputs:
-      sha: ${{ steps.checkout.outputs.commit }}
-    runs-on: macos-26
-    defaults:
-      run:
-        working-directory: apple
+      sha: ${{ steps.commit.outputs.sha }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 95 # past the script's own limit, so that its message shows
     steps:
-      - uses: actions/checkout@v7
-        id: checkout
-        with:
-          ref: ${{ inputs.ref }}
-      # pinned: each xcodegen release writes the project a little differently, so an unpinned
-      # one fails the check below whenever Homebrew moves on
-      - name: install xcodegen
+      # once, so that a branch that moves meanwhile doesn't change which commit is tested
+      - name: find the commit
+        id: commit
         env:
-          version: 2.46.0
-          sha256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+          GH_TOKEN: ${{ github.token }}
+          ref: ${{ inputs.ref }}
+          # a pull request's own last commit; github.sha there is GitHub's merge of it into main
+          own: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/download/$version/xcodegen.zip" -o "$RUNNER_TEMP/xcodegen.zip"
-          echo "$sha256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
-      # Xcode Cloud builds the committed project, so it must be what project.yml generates
-      - name: check the project matches project.yml
-        run: |
-          xcodegen generate
-          if ! git diff --exit-code -- Drift.xcodeproj; then
-            echo "::error::Drift.xcodeproj is out of date: run xcodegen generate in apple/ and commit it."
-            exit 1
+          if [ -n "$ref" ]; then
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$ref" --jq .sha)
+          else
+            sha=$own
           fi
-      - run: make lint
-      # the team's signing certificate isn't on the runner, and the tests don't need it
-      - run: xcodebuild test -project Drift.xcodeproj -scheme Drift -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
-      - run: xcodebuild test -project Drift.xcodeproj -scheme Drift -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO
+          echo "sha=$sha" | tee -a "$GITHUB_OUTPUT"
+      - name: wait for Xcode Cloud
+        env:
+          GH_TOKEN: ${{ github.token }}
+          commit: ${{ steps.commit.outputs.sha }}
+          workflow: tests
+          actions: '["Test - macOS", "Test - iOS"]' # all must have run; any other must pass too
+          appear_seconds: 1800 # a whole stack pushed at once waits its turn there
+          finish_seconds: 5400
+          poll_seconds: 15
+        run: |
+          while true; do
+            # a failed call decides nothing; the next one may work
+            state=unknown
+            if checks=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs?per_page=100" \
+              --jq '.check_runs[]'); then
+              # Xcode Cloud names a check "<product> | <workflow> | <action> - <platform>"; a rebuild
+              # can leave the earlier check in place, so only the newest of each name counts
+              state=$(jq -rs --arg workflow "$workflow" --argjson actions "$actions" '
+                map(select(.app.name == "Xcode Cloud") | .path = (.name | ascii_downcase | split(" | "))
+                  | select(.path[-2] == ($workflow | ascii_downcase)))
+                | group_by(.path) | map(max_by(.id))
+                | map(.path[-1]) as $found
+                | ($actions | map(select(ascii_downcase | IN($found[]) | not))) as $missing
+                | if any(.status == "completed" and .conclusion != "success") then "failed"
+                  elif $missing != [] then "missing \($missing | join(", "))"
+                  elif all(.status == "completed") then "passed"
+                  else "running" end' <<< "$checks") || state=unknown
+            fi
+            echo "${SECONDS}s: $state"
+
+            if [ "$state" = passed ]; then
+              exit 0
+            elif [ "$state" = failed ]; then
+              echo "::error::Xcode Cloud's $workflow workflow did not pass on $commit. Its check on the commit links to the build."
+              exit 1
+            elif [[ "$state" = missing* ]] && [ "$SECONDS" -ge "$appear_seconds" ]; then
+              echo "::error::Xcode Cloud never ran ${state#missing } on $commit. Start its $workflow workflow for that commit in App Store Connect, then re-run this job."
+              exit 1
+            elif [ "$SECONDS" -ge "$finish_seconds" ]; then
+              echo "::error::No result from Xcode Cloud's $workflow workflow on $commit in $((finish_seconds / 60)) minutes. Once it has finished, re-run this job."
+              exit 1
+            fi
+            sleep "$poll_seconds"
+          done
