@@ -102,23 +102,18 @@ platform's lines, commit and tag `macos-v<version>` or `ios-v<version>`. Xcode C
 builds the archive from the tag, so it uses the committed `Drift.xcodeproj`: regenerate and commit it after
 every `project.yml` change (the `tests` workflow fails when the two differ).
 
-## App Store listing
+## Demo and screenshots
 
-`store/` holds the App Store Connect listing for the one universal app: `en-US/` the
-fields shared by iPhone and Mac (name, subtitle, URLs), `ios/` and `macos/` each
-platform's description and keywords, `review_notes.txt` the App Review
-notes, and `screenshots/` the framed screenshots. Nothing uploads them; paste them in.
-
-App Review has no AC, so entering `demo` as the email on the Set Up screen, with any password
-or none, opens a simulated one (`Shared/SimulatedAC.swift`) that never uses the network. In
-App Store Connect's App Review Information, give the user name `demo` and the password `demo`.
+Entering `demo` as the email on the Set Up screen, with any password or none, opens a
+simulated AC (`Shared/SimulatedAC.swift`) that never uses the network.
 
 Screenshots: a debug build launched with `-DriftScreenshot cool` (or heat, dry, fan, auto)
 shows a fixed reading with no AC; on the Mac, adding `-DriftScreenshotFile YES` writes its
 window to standard output as a base64 PNG (`open -n --stdout <file> Drift.app --args …`).
 Put raw captures (iPhone at 1206x2622 or 1179x2556; Mac window captures) in `store/captures/iphone` or `store/captures/mac` under the names in
 that folder's `captions.txt`, then run `swift tools/framescreenshots.swift iphone` (or
-`mac`) from the repository root. The raw captures aren't committed.
+`mac`) from the repository root. The framed pictures go to `store/screenshots`; neither
+they nor the raw captures are committed.
 
 ## MideaKit on its own
 

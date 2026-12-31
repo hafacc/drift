@@ -37,14 +37,14 @@ exercise the protocol headlessly against a real device.
 The Quick Settings tile (`DriftTileService`) and Glance home widget (`DriftWidget`)
 both ship. Credentials are stored with `EncryptedSharedPreferences`.
 
-## Store listing (Google Play)
+## Store pictures (Google Play)
 
-`app/src/main/play/` holds the Play listing: the title, descriptions, icon, feature
-graphic and phone screenshots, uploaded by hand in the Play Console. `tools/makeicon.py`
-writes the icon, along with the launcher icon's drawables and the site's icons, and
-`tools/makefeaturegraphic.swift` the feature graphic. For screenshots, put raw captures in `store/captures` under the names
-in its `captions.txt` and run `swift tools/framescreenshots.swift android` from the
-repository root; the raw captures aren't committed. A debug build started with
+The tools below write the Play pictures to `store/`, git-ignored. `tools/makeicon.py`
+writes `icon.png`, along with the launcher icon's drawables and the site's icons, and
+`tools/makefeaturegraphic.swift` writes `feature-graphic.png`. For `screenshots/`, put raw
+captures in `store/captures` under the names in its `captions.txt` and run
+`swift tools/framescreenshots.swift android` from the repository root; the raw captures
+aren't committed either. A debug build started with
 `adb shell am start -n cc.hafa.drift/.MainActivity --es drift.screenshot cool` shows a
 fixed reading with no AC.
 

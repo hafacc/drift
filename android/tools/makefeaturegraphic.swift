@@ -2,7 +2,8 @@ import AppKit
 
 // Play Store feature graphic: the site's temperature dial beside the name, on the
 // launcher icon's blue. Play wants 1024x500 with no alpha.
-// Usage: swift makefeaturegraphic.swift
+// Writes android/store/feature-graphic.png, which is git-ignored.
+// Usage: swift android/tools/makefeaturegraphic.swift
 
 let width = 1024
 let height = 500
@@ -65,8 +66,10 @@ draw("over your own Wi-Fi", size: 32, weight: .regular, alpha: 0.88, at: NSPoint
 
 let outputPath = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent()
-    .appendingPathComponent("../app/src/main/play/listings/en-US/graphics/feature-graphic/feature-graphic.png")
+    .appendingPathComponent("../store/feature-graphic.png")
     .standardized
+try FileManager.default.createDirectory(
+    at: outputPath.deletingLastPathComponent(), withIntermediateDirectories: true)
 let destination = CGImageDestinationCreateWithURL(outputPath as CFURL, "public.png" as CFString, 1, nil)!
 CGImageDestinationAddImage(destination, context.makeImage()!, nil)
 CGImageDestinationFinalize(destination)
