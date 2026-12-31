@@ -264,10 +264,11 @@ struct ControlView: View {
     .frame(maxWidth: .infinity, minHeight: 360)
   }
 
-  /// Whether the AC beeps at each command, renaming it, the privacy policy, support, feedback, the source code, and
-  /// forgetting it.
+  /// Cards for the AC's beep and name, then the privacy policy, support, feedback and source code, then forgetting
+  /// the AC.
+  @ViewBuilder
   private var deviceOptions: some View {
-    VStack(spacing: 0) {
+    optionCard {
       Toggle("Beep", isOn: Binding(get: { store.beepEnabled }, set: { store.setBeep($0) }))
         .tint(store.displayed?.accent ?? .gray)
         .padding(.horizontal, 16)
@@ -278,8 +279,8 @@ struct ControlView: View {
         nickname = store.currentNickname
         renaming = true
       }
-      Divider()
-        .padding(.leading, 16)
+    }
+    optionCard {
       optionRow("Privacy") { showingPrivacy = true }
       Divider()
         .padding(.leading, 16)
@@ -290,8 +291,8 @@ struct ControlView: View {
       Divider()
         .padding(.leading, 16)
       optionRow("Source Code") { openURL(ProjectLinks.source) }
-      Divider()
-        .padding(.leading, 16)
+    }
+    optionCard {
       optionRow("Forget This AC", role: .destructive) { confirmingForget = true }
         .foregroundStyle(.red)
         // Attached here so the popup points at this row, not the screen's top.
@@ -303,11 +304,16 @@ struct ControlView: View {
           Text("Drift deletes its key. Setting it up again needs your Midea account.")
         }
     }
-    .background(
-      Color(.secondarySystemGroupedBackground),
-      in: RoundedRectangle(cornerRadius: 26, style: .continuous)
-    )
-    .padding(.top, 8)
+  }
+
+  /// A rounded card of option rows, set apart from what's above it.
+  private func optionCard(@ViewBuilder rows: () -> some View) -> some View {
+    VStack(spacing: 0, content: rows)
+      .background(
+        Color(.secondarySystemGroupedBackground),
+        in: RoundedRectangle(cornerRadius: 26, style: .continuous)
+      )
+      .padding(.top, 8)
   }
 
   /// A full-width row button, tappable anywhere across the card.
