@@ -1,6 +1,6 @@
-# Cut a release of the iOS app: test main's tip, bump the version on top of exactly that
-# commit and push the bump and its tag to main together. Xcode Cloud builds from the tag.
-# Started by hand, or by cut.yml.
+# Cut a release of the iOS app: wait for the tests of main's tip, bump the version on top of
+# exactly that commit and push the bump and its tag to main together. Xcode Cloud builds from
+# the tag. Started by hand, or by cut.yml.
 name: ios-cut
 
 on:
@@ -32,7 +32,8 @@ jobs:
     with:
       ref: main # its tip now, so a cut that waited its turn tests the cuts before it
     permissions:
-      contents: read
+      contents: read # look up main's tip
+      checks: read # see Xcode Cloud's test results
 
   cut:
     needs: test
@@ -77,12 +78,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           tag: ${{ steps.bump.outputs.tag }}
         # Xcode Cloud puts a check on a tag's commit when it starts on it; a tag it never saw gets
-        # none. Waiting here also keeps the next cut's tag minutes after this one: of two tags
-        # pushed in the same second, Xcode Cloud builds only the last
+        # none but those of the `tests` workflow, which main's push starts on the same commit.
+        # Waiting here also keeps the next cut's tag minutes after this one: of two tags pushed in
+        # the same second, Xcode Cloud builds only the last
         run: |
           for _ in $(seq 20); do
             started=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag/check-runs" \
-              --jq '[.check_runs[] | select(.app.name == "Xcode Cloud")] | length')
+              --jq '[.check_runs[] | select(.app.name == "Xcode Cloud" and (.name | ascii_downcase | contains("| tests |") | not))] | length')
             if [ "$started" -gt 0 ]; then
               exit 0
             fi
