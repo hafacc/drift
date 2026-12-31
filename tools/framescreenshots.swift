@@ -5,11 +5,11 @@ import AppKit
 //
 // Captures and a captions.txt (one `file.png: caption` line per capture, in store
 // order) go in the platform's captures folder; framed images replace the output
-// folder's contents, numbered in captions.txt order.
+// folder's contents, numbered in captions.txt order. The framed images are git-ignored.
 //
 //   iphone   apple/store/captures/iphone  →  apple/store/screenshots/iphone   (1206x2622)
 //   mac      apple/store/captures/mac     →  apple/store/screenshots/mac      (2880x1800)
-//   android  android/store/captures       →  android/app/src/main/play/listings/en-US/graphics/phone-screenshots (1080x1920)
+//   android  android/store/captures       →  android/store/screenshots        (1080x1920)
 //
 // Usage: swift tools/framescreenshots.swift <iphone|mac|android>
 
@@ -36,8 +36,7 @@ let platforms: [String: Platform] = [
         captures: "apple/store/captures/mac", output: "apple/store/screenshots/mac",
         width: 2880, height: 1800, top: srgb(0x2b3140), bottom: srgb(0x14161c)),
     "android": Platform(
-        captures: "android/store/captures",
-        output: "android/app/src/main/play/listings/en-US/graphics/phone-screenshots",
+        captures: "android/store/captures", output: "android/store/screenshots",
         width: 1080, height: 1920, top: srgb(0x3873e6), bottom: srgb(0x214fbd)),
 ]
 

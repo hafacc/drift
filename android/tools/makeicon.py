@@ -8,7 +8,8 @@ Writes, relative to the repository root:
 
 - the Android adaptive icon's background, foreground and monochrome (themed icon)
   layers as vector drawables in ``android/app/src/main/res/drawable``;
-- the Play Store icon (512px, full bleed, Play rounds it itself);
+- the Play Store icon, ``android/store/icon.png`` (512px, full bleed, Play rounds it
+  itself; git-ignored);
 - the site's ``icon.svg``, 32px ``favicon.png`` and 180px ``apple-touch-icon.png``.
 
 The monochrome layer uses a few levels of opacity, since a themed icon tints
@@ -28,7 +29,7 @@ from typing import Literal
 
 ROOT = Path(__file__).resolve().parents[2]
 RES = ROOT / "android/app/src/main/res/drawable"
-PLAY_ICON = ROOT / "android/app/src/main/play/listings/en-US/graphics/icon/icon.png"
+PLAY_ICON = ROOT / "android/store/icon.png"
 SITE_STATIC = ROOT / "site/static"
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
@@ -305,6 +306,7 @@ def main() -> None:
     (RES / "ic_launcher_background.xml").write_text(background_drawable())
     (RES / "ic_launcher_foreground.xml").write_text(vector_drawable(foreground()))
     (RES / "ic_launcher_monochrome.xml").write_text(vector_drawable(monochrome()))
+    PLAY_ICON.parent.mkdir(parents=True, exist_ok=True)
     render_png(icon_svg("none"), 512, PLAY_ICON)
     (SITE_STATIC / "icon.svg").write_text(icon_svg("squircle"))
     render_png(icon_svg("squircle"), 32, SITE_STATIC / "favicon.png")
