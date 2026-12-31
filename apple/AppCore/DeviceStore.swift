@@ -36,7 +36,7 @@ private actor Gate {
 }
 
 /// A connection to the set-up AC, real or simulated.
-private protocol ACSession: Sendable {
+protocol ACSession: Sendable {
   /// Read the current state.
   func refresh() async throws -> ACState
   /// Apply a change on top of the current state and return the result.
@@ -49,17 +49,17 @@ private protocol ACSession: Sendable {
 }
 
 extension SimulatedAC: ACSession {
-  fileprivate func apply(beep: Bool, _ change: @Sendable @escaping (inout SetState) -> Void)
+  func apply(beep: Bool, _ change: @Sendable @escaping (inout SetState) -> Void)
     -> ACState
   {
     apply(change)
   }
 
-  fileprivate func setDisplay(_ displayOn: Bool, beep: Bool, toggle: DisplayToggle) -> ACState {
+  func setDisplay(_ displayOn: Bool, beep: Bool, toggle: DisplayToggle) -> ACState {
     setDisplay(displayOn)
   }
 
-  fileprivate func disconnect() {}
+  func disconnect() {}
 }
 
 /// Holds the `MideaClient` so the app can reuse one authenticated connection
@@ -106,7 +106,7 @@ private actor ClientSession: ACSession {
 }
 
 /// Whether one display request has sent its toggle, shared by every try of that request.
-private final class DisplayToggle: Sendable {
+final class DisplayToggle: Sendable {
   private let sent = Mutex(false)
 
   /// Whether the toggle has gone out.
@@ -116,6 +116,28 @@ private final class DisplayToggle: Sendable {
   func markSent() {
     sent.withLock { $0 = true }
   }
+}
+
+/// How the store reaches the set-up AC, and the clock it waits on between tries, so tests can
+/// stand in for both.
+struct ReachEnvironment: Sendable {
+  /// Create a session with the AC, which connects on its first call.
+  var makeSession: @Sendable (StoredDevice) -> any ACSession = { device in
+    if device.isSimulated {
+      SimulatedAC()
+    } else {
+      ClientSession(credentials: device.credentials)
+    }
+  }
+  /// Search for the AC by its id, returning its credentials if it has a new address.
+  var relocate: @Sendable (StoredDevice) async -> DeviceCredentials? = {
+    await DeviceSearch.relocate($0)
+  }
+  /// Wait out a pause between tries, throwing if the task is cancelled.
+  var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+
+  /// The real AC and clock.
+  static let live = ReachEnvironment()
 }
 
 /// Observable view-model for the app window.
@@ -200,6 +222,9 @@ final class DeviceStore {
   // The AC an earlier setup attempt found, so a retry skips the search.
   @ObservationIgnored private var foundDevice: DiscoveredDevice?
   private let setupEnvironment: SetupEnvironment
+  private let reachEnvironment: ReachEnvironment
+  // The AC may take about a second to free its connection, so an earlier retry could be refused.
+  private let retryDelay: Duration = .seconds(1)
   // The AC frees its single connection slot lazily, so retries back off rather than
   // keep it busy; the last pause repeats.
   private let setupRetryDelays: [Duration] = [
@@ -238,13 +263,15 @@ final class DeviceStore {
   var displayed: Snapshot? { pendingChange?.snapshot ?? snapshot }
 
   /// Load the set-up device, if any, and start watching the local network and widget commands;
-  /// setup reaches the network and waits through `setupEnvironment`.
-  init(setupEnvironment: SetupEnvironment = .live) {
+  /// setup reaches the network and waits through `setupEnvironment`, and everything after it
+  /// through `reachEnvironment`.
+  init(setupEnvironment: SetupEnvironment = .live, reachEnvironment: ReachEnvironment = .live) {
     self.setupEnvironment = setupEnvironment
+    self.reachEnvironment = reachEnvironment
     device = SharedStore.loadDevice()
     snapshot = SharedStore.loadSnapshot()
     needsSetup = device == nil
-    if let device { session = Self.makeSession(for: device) }
+    if let device { session = reachEnvironment.makeSession(device) }
     #if DEBUG
       // For store screenshots: `-DriftScreenshot cool` (or heat, dry, fan, auto) shows a
       // fixed reading in that mode, with no AC and no connection.
@@ -265,14 +292,6 @@ final class DeviceStore {
     }
     localNetworkMonitor.start(queue: DispatchQueue.global(qos: .utility))
     observeWidgetCommands()
-  }
-
-  private static func makeSession(for device: StoredDevice) -> any ACSession {
-    if device.isSimulated {
-      SimulatedAC()
-    } else {
-      ClientSession(credentials: device.credentials)
-    }
   }
 
   /// The widget can't connect while the app holds the device's only connection, so it
@@ -399,7 +418,7 @@ final class DeviceStore {
     cloudAccount = CloudAccount()
     let saveStatus = SharedStore.saveDevice(stored)
     device = stored
-    session = Self.makeSession(for: stored)
+    session = reachEnvironment.makeSession(stored)
     needsSetup = false
     setupPhase = .idle
     // The session works from memory even if the Keychain write failed, but the
@@ -519,6 +538,7 @@ final class DeviceStore {
     pollTask = nil
     SharedStore.markAppStopped()
     connection = .connecting
+    consecutiveFailures = 0
     return Task { [weak self, session, gate] in
       await gate.enter()
       // Polling may have started again while this waited.
@@ -609,7 +629,8 @@ final class DeviceStore {
     temperatureTask = Task { [weak self] in
       try? await Task.sleep(nanoseconds: 600_000_000)
       if Task.isCancelled { return }
-      await self?.commitTemperature(target)
+      // In its own task, so a newer adjustment can't cut it off once it's being sent.
+      Task { await self?.commitTemperature(target) }
     }
   }
 
@@ -642,6 +663,7 @@ final class DeviceStore {
     defer { Task { await gate.leave() } }
     do {
       let state = try await session.refresh()
+      try Task.checkCancellation()
       // Nudge the widget when the glanceable state changes so it re-reads the
       // shared snapshot (it can't fetch itself while the app holds the device).
       let changed =
@@ -653,13 +675,16 @@ final class DeviceStore {
       connection = .connected
       consecutiveFailures = 0
     } catch {
-      consecutiveFailures += 1
-      // The next poll is the retry; only a second failure in a row means disconnected.
-      if consecutiveFailures >= 2 {
-        connection = .disconnected
-        if lastRelocate.map({ Date().timeIntervalSince($0) >= relocateInterval }) ?? true {
-          // The next poll uses the session at the new address.
-          _ = await relocate()
+      // A poll cut off by `stopPolling` says nothing about the AC.
+      if !Task.isCancelled {
+        consecutiveFailures += 1
+        // The next poll is the retry; only a second failure in a row means disconnected.
+        if consecutiveFailures >= 2 {
+          connection = .disconnected
+          if lastRelocate.map({ Date().timeIntervalSince($0) >= relocateInterval }) ?? true {
+            // The next poll uses the session at the new address.
+            _ = await relocate()
+          }
         }
       }
     }
@@ -672,8 +697,9 @@ final class DeviceStore {
     Task { await perform(isChange: isChange, operation) }
   }
 
-  /// Run `operation`, which must send absolute state so it can be repeated: once more on the
-  /// same session, then once at the AC's new address if a search finds it has moved.
+  /// Run `operation`, which must send absolute state so it can be repeated: after a pause once
+  /// more on the same session, then once at the AC's new address if a search finds it has
+  /// moved. Cancelling the task ends the tries and leaves `connection` alone.
   private func perform(
     isChange: Bool, _ operation: @Sendable (any ACSession) async throws -> ACState
   ) async {
@@ -700,10 +726,11 @@ final class DeviceStore {
       do {
         state = try await operation(session)
       } catch {
-        // MideaKit reconnects lazily, so the call after a dropped connection usually lands.
+        try await reachEnvironment.sleep(retryDelay)
         do {
           state = try await operation(session)
         } catch {
+          try Task.checkCancellation()
           guard let moved = await relocate() else { throw error }
           state = try await operation(moved)
         }
@@ -713,8 +740,10 @@ final class DeviceStore {
       connection = .connected
       consecutiveFailures = 0
     } catch {
-      consecutiveFailures += 1
-      connection = .disconnected
+      if !Task.isCancelled {
+        consecutiveFailures += 1
+        connection = .disconnected
+      }
       if isChange { withdrawChange() }
     }
     busy = false
@@ -732,8 +761,11 @@ final class DeviceStore {
   /// if it has moved, save the new address and return a session there.
   private func relocate() async -> (any ACSession)? {
     guard let known = device else { return nil }
-    lastRelocate = Date()
-    guard let found = await DeviceSearch.relocate(known),
+    let started = Date()
+    let found = await reachEnvironment.relocate(known)
+    // A search cut short mustn't hold off the next one.
+    if !Task.isCancelled { lastRelocate = started }
+    guard let found,
       // Forgotten, or set up again, while the search listened.
       var moved = device, moved.credentials.id == known.credentials.id
     else { return nil }
@@ -744,7 +776,7 @@ final class DeviceStore {
     SharedStore.saveDevice(moved)
     device = moved
     let previous = session
-    let relocated = Self.makeSession(for: moved)
+    let relocated = reachEnvironment.makeSession(moved)
     session = relocated
     await previous?.disconnect()
     return relocated

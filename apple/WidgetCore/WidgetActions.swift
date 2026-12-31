@@ -122,10 +122,8 @@ struct ACProvider: @MainActor TimelineProvider {
       }
       do {
         let deadline = start + fetchBudget
-        let live = try await withTimeout(seconds: fetchBudget) {
-          try await WidgetReach.run(device, deadline: deadline) { device in
-            try await DeviceService.fetchSnapshot(device)
-          }
+        let live = try await WidgetReach().run(device, deadline: deadline) { device in
+          try await DeviceService.fetchSnapshot(device)
         }
         widgetLog.info(
           "Fetch succeeded in \(Date().timeIntervalSince(start), format: .fixed(precision: 1))s")
@@ -160,48 +158,65 @@ enum LiveFetch: Sendable {
   }
 }
 
-/// Reaches the AC from the widget, which runs while the app is closed and so must follow the
-/// AC to a new address itself.
-enum WidgetReach {
-  // The longest a search listens; shorter than the app's, to fit the widget's budget.
-  private static let searchSeconds: TimeInterval = 2
-  // A search shorter than this would likely miss the reply.
-  private static let minimumSearchSeconds: TimeInterval = 0.5
-  // Time a cold connection at a new address needs; with less left, the found address is
-  // only saved, for the next refresh.
-  private static let reconnectSeconds: TimeInterval = 2
+/// Reaches the AC from the widget, which runs while the app is closed and so must wait out a
+/// busy AC, and follow it to a new address, itself.
+struct WidgetReach: Sendable {
+  /// The longest the first try may take, which leaves time for the search and another try.
+  var firstTrySeconds: TimeInterval = 3
+  /// The longest a search listens; shorter than the app's, to fit the widget's budget.
+  var searchSeconds: TimeInterval = 2
+  /// The shortest search worth running; a shorter one would likely miss the reply.
+  var minimumSearchSeconds: TimeInterval = 0.5
+  /// The pause between tries; the AC may take about a second to free its connection.
+  var retryDelay: TimeInterval = 1
+  /// The time another try needs; with less left, a found address is only saved.
+  var minimumRetrySeconds: TimeInterval = 2
+  /// Search for the AC for the given time and return it at its current address, or `nil` if
+  /// it's no longer the one set up.
+  var locate: @Sendable (StoredDevice, TimeInterval) async -> StoredDevice? = Self.locateAndSave
 
   /// Run `operation` at the saved address; if that fails and time before `deadline` allows,
-  /// search for the AC by its id, save a new address, and run `operation` there.
-  static func run<Result: Sendable>(
+  /// search for the AC by its id, save a new address, and run `operation` once more, at the
+  /// new address or the same one. `operation` may land even when its try fails, so it must be
+  /// safe to repeat.
+  func run<Result: Sendable>(
     _ device: StoredDevice, deadline: Date,
-    _ operation: @Sendable (StoredDevice) async throws -> Result
+    _ operation: @escaping @Sendable (StoredDevice) async throws -> Result
   ) async throws -> Result {
     do {
-      return try await operation(device)
+      let tryTime = min(firstTrySeconds, deadline.timeIntervalSinceNow)
+      return try await withTimeout(seconds: tryTime) { try await operation(device) }
     } catch {
-      let searchTime = min(searchSeconds, deadline.timeIntervalSinceNow - minimumSearchSeconds)
+      try Task.checkCancellation()
+      widgetLog.info("First try failed: \(String(describing: error), privacy: .public)")
+      let retryTime = Date() + retryDelay
+      let searchTime = min(searchSeconds, deadline.timeIntervalSinceNow)
       guard searchTime >= minimumSearchSeconds,
-        let moved = await relocate(device, timeout: searchTime),
-        deadline.timeIntervalSinceNow >= reconnectSeconds
+        let current = await locate(device, searchTime)
       else { throw error }
-      return try await operation(moved)
+      try Task.checkCancellation()
+      // The search usually takes longer than this, but can fail at once.
+      try await Task.sleep(for: .seconds(max(0, retryTime.timeIntervalSinceNow)))
+      let timeLeft = deadline.timeIntervalSinceNow
+      guard timeLeft >= minimumRetrySeconds else { throw error }
+      return try await withTimeout(seconds: timeLeft) { try await operation(current) }
     }
   }
 
-  /// Search for the AC by its id and, if it answers from a new address, save that address to
-  /// the shared Keychain and return the updated device.
-  private static func relocate(_ device: StoredDevice, timeout: TimeInterval) async
+  /// Search for the AC by its id, saving a new address to the shared Keychain.
+  private static func locateAndSave(_ device: StoredDevice, timeout: TimeInterval) async
     -> StoredDevice?
   {
-    guard let found = await DeviceSearch.relocate(device, timeout: timeout),
-      // Forgotten, or set up again, while the search listened.
-      var moved = SharedStore.loadDevice(), moved.credentials.id == device.credentials.id
+    let found = await DeviceSearch.relocate(device, timeout: timeout)
+    // Forgotten, or set up again, while the search listened.
+    guard var current = SharedStore.loadDevice(), current.credentials.id == device.credentials.id
     else { return nil }
-    widgetLog.info("AC moved to \(found.ip, privacy: .private):\(found.port)")
-    moved.credentials = found
-    SharedStore.saveDevice(moved)
-    return moved
+    if let found {
+      widgetLog.info("AC moved to \(found.ip, privacy: .private):\(found.port)")
+      current.credentials = found
+      SharedStore.saveDevice(current)
+    }
+    return current
   }
 }
 
@@ -270,10 +285,8 @@ enum WidgetCommandRunner {
   ) async {
     do {
       let deadline = start + ACProvider.fetchBudget
-      let applied = try await withTimeout(seconds: ACProvider.fetchBudget) {
-        try await WidgetReach.run(device, deadline: deadline) { device in
-          try await DeviceService.apply(device) { set in command.apply(to: &set) }
-        }
+      let applied = try await WidgetReach().run(device, deadline: deadline) { device in
+        try await DeviceService.apply(device) { set in command.apply(to: &set) }
       }
       widgetLog.info(
         "Button: \(String(describing: command), privacy: .public) applied in \(Date().timeIntervalSince(start), format: .fixed(precision: 1))s"
@@ -372,50 +385,22 @@ struct SetModeIntent: AppIntent {
   }
 }
 
-/// Thrown by ``withTimeout`` when [seconds] elapses before the operation does.
-private struct WidgetFetchTimeout: Error {}
+/// Thrown by ``withTimeout(seconds:_:)`` when the time runs out before the operation ends.
+struct WidgetFetchTimeout: Error {}
 
-/// Single-use guard so whichever of [operation]/the timer finishes first is the
-/// only one to resume the continuation; the loser's task keeps running in the
-/// background (harmless — it just finishes and gets ignored) rather than being
-/// waited on.
-private actor ResumeOnce {
-  private var done = false
-  func tryResume() -> Bool {
-    if done { return false }
-    done = true
-    return true
-  }
-}
-
-/// Run [operation], throwing if it doesn't finish within [seconds]. Bounds the
-/// widget's live fetch so a stalled connection can't overrun WidgetKit's budget.
-///
-/// A `withThrowingTaskGroup` can't do this: structured concurrency requires the
-/// group to wait for every child task to actually finish before it returns, even
-/// after `cancelAll()`. `MideaConnection`'s continuation-based reads never check
-/// `Task.isCancelled`, so that cancellation is a no-op and the group would block
-/// for however long the real fetch takes (which can chain past a minute of
-/// internal per-read timeouts) — silently defeating the bound and leaving
-/// WidgetKit to blow its own refresh budget, which is what left the widget blank.
-/// Racing two independent, unstructured tasks against a shared continuation
-/// actually returns once the timer fires, regardless of the operation's progress.
-func withTimeout<T: Sendable>(
-  seconds: TimeInterval, _ operation: @escaping @Sendable () async throws -> T
-) async throws -> T {
-  try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
-    let guardState = ResumeOnce()
-    Task {
-      do {
-        let value = try await operation()
-        if await guardState.tryResume() { continuation.resume(returning: value) }
-      } catch {
-        if await guardState.tryResume() { continuation.resume(throwing: error) }
-      }
+/// Run `operation`, cancelling it and throwing ``WidgetFetchTimeout`` if it doesn't finish
+/// within `seconds`. This returns only once `operation` has ended, so it must stop promptly
+/// when cancelled.
+func withTimeout<Result: Sendable>(
+  seconds: TimeInterval, _ operation: @escaping @Sendable () async throws -> Result
+) async throws -> Result {
+  try await withThrowingTaskGroup(of: Result.self) { group in
+    group.addTask { try await operation() }
+    group.addTask {
+      try await Task.sleep(for: .seconds(max(0, seconds)))
+      throw WidgetFetchTimeout()
     }
-    Task {
-      try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-      if await guardState.tryResume() { continuation.resume(throwing: WidgetFetchTimeout()) }
-    }
+    defer { group.cancelAll() }
+    return try await group.next()!
   }
 }
