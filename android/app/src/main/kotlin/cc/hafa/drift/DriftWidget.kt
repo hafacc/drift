@@ -85,7 +85,7 @@ class DriftWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val store = CredentialStore(context)
         val reach = store.load()?.let {
-            withTimeoutOrNull(FETCH_BUDGET_MS) { DriftApplication.devices(context).refresh() }
+            withTimeoutOrNull(FETCH_BUDGET_MS) { DriftApplication.devices(context).refresh(searchEarly = true) }
         }
         // Shown only when there's no reading at all; a successful reach has already been
         // saved as the last state, which is what the content renders.
@@ -113,7 +113,7 @@ class DriftWidgetReceiver : GlanceAppWidgetReceiver() {
 /** Toggles power through the app's shared connection, then repaints the widget. */
 class TogglePowerAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        withTimeoutOrNull(FETCH_BUDGET_MS) { DriftApplication.devices(context).togglePower() }
+        withTimeoutOrNull(FETCH_BUDGET_MS) { DriftApplication.devices(context).togglePower(searchEarly = true) }
         DriftWidget().update(context, glanceId)
     }
 }
@@ -123,7 +123,9 @@ class TogglePowerAction : ActionCallback {
 class StepTemperatureAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val delta = parameters[DeltaKey] ?: return
-        withTimeoutOrNull(FETCH_BUDGET_MS) { DriftApplication.devices(context).stepTemperature(delta) }
+        withTimeoutOrNull(FETCH_BUDGET_MS) {
+            DriftApplication.devices(context).stepTemperature(delta, searchEarly = true)
+        }
         DriftWidget().update(context, glanceId)
     }
 
@@ -138,7 +140,10 @@ class SetModeAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val mode = parameters[ModeKey]?.let { OperationalMode(it) } ?: return
         withTimeoutOrNull(FETCH_BUDGET_MS) {
-            DriftApplication.devices(context).apply { state -> state.mode = mode; state.powerOn = true }
+            DriftApplication.devices(context).apply(searchEarly = true) { state ->
+                state.mode = mode
+                state.powerOn = true
+            }
         }
         DriftWidget().update(context, glanceId)
     }
