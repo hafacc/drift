@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/hafacc/MideaKit",
       "state" : {
-        "revision" : "4c0ef72f94611508d3138f77bc283caac9d612e7",
-        "version" : "0.5.1"
+        "revision" : "b2635331868754b195192a4f9bdcd2eaabe5332f",
+        "version" : "0.6.0"
       }
     }
   ],

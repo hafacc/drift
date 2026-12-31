@@ -25,8 +25,8 @@ trap 'rm -rf "$scratch"' EXIT
 
 # pinned: each xcodegen release writes the project a little differently, so an unpinned one
 # fails the comparison below whenever Homebrew moves on
-version=2.46.0
-sha256=4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+version=2.49.1
+sha256=85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
 curl -fsSL --retry 3 "https://github.com/yonaskolb/XcodeGen/releases/download/$version/xcodegen.zip" \
   -o "$scratch/xcodegen.zip" || fail "couldn't download xcodegen $version."
 echo "$sha256  $scratch/xcodegen.zip" | shasum -a 256 -c - \

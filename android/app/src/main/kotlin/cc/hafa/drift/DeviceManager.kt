@@ -225,7 +225,7 @@ class DeviceManager(context: Context) {
     suspend fun onSetup(creds: DeviceCredentials) = mutex.withLock {
         client?.disconnect()
         credentials = creds
-        client = MideaClient(creds, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)
+        client = newClient(creds)
     }
 
     /**
@@ -473,13 +473,17 @@ class DeviceManager(context: Context) {
         return store.load()?.also { credentials = it }
     }
 
+    /** Creates a client for [creds] with this app's short timeouts. */
+    private fun newClient(creds: DeviceCredentials) =
+        MideaClient(creds, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)
+
     private fun ensureClient(creds: DeviceCredentials) {
-        if (client == null) client = MideaClient(creds, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)
+        if (client == null) client = newClient(creds)
     }
 
     private fun rebuildClient(creds: DeviceCredentials) {
         client?.disconnect()
-        client = MideaClient(creds, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)
+        client = newClient(creds)
         credentials = creds
     }
 
