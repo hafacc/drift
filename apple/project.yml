@@ -114,8 +114,8 @@ targets:
           ["@executable_path/../Frameworks", "@executable_path/../../../../Frameworks"]
         TARGETED_DEVICE_FAMILY: "1"
 
-  # Unit tests for first-run setup. Not hosted in the app, so they never launch it or
-  # see the installed app's Keychain device; they compile the setup sources directly.
+  # Unit tests for the apps' and widgets' shared code. Not hosted in the app, so they never
+  # launch it or see the installed app's Keychain device; they compile the sources directly.
   DriftTests:
     type: bundle.unit-test
     platform: auto
@@ -123,6 +123,7 @@ targets:
     sources:
       - path: Tests
       - path: AppCore
+      - path: WidgetCore
       - path: Shared
         excludes:
           - PrivacyInfo.xcprivacy
