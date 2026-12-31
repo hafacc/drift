@@ -35,11 +35,38 @@ private actor Gate {
   }
 }
 
+/// A connection to the set-up AC, real or simulated.
+private protocol ACSession: Sendable {
+  /// Read the current state.
+  func refresh() async throws -> ACState
+  /// Apply a change on top of the current state and return the result.
+  func apply(beep: Bool, _ change: @Sendable @escaping (inout SetState) -> Void) async throws
+    -> ACState
+  /// Turn the display to `displayOn`, sending at most one toggle for all tries of a request.
+  func setDisplay(_ displayOn: Bool, beep: Bool, toggle: DisplayToggle) async throws -> ACState
+  /// Close the connection; the next call opens it again.
+  func disconnect() async
+}
+
+extension SimulatedAC: ACSession {
+  fileprivate func apply(beep: Bool, _ change: @Sendable @escaping (inout SetState) -> Void)
+    -> ACState
+  {
+    apply(change)
+  }
+
+  fileprivate func setDisplay(_ displayOn: Bool, beep: Bool, toggle: DisplayToggle) -> ACState {
+    setDisplay(displayOn)
+  }
+
+  fileprivate func disconnect() {}
+}
+
 /// Holds the `MideaClient` so the app can reuse one authenticated connection
 /// while the window is open. `DeviceStore`'s `Gate` serializes the callers (one
 /// operation at a time, polls skipping when a user action runs), so the client is
 /// only ever driven from here, one request at a time.
-private actor ClientSession {
+private actor ClientSession: ACSession {
   private let client: MideaClient
 
   init(credentials: DeviceCredentials) {
@@ -93,7 +120,7 @@ private final class DisplayToggle: Sendable {
 
 /// Observable view-model for the app window.
 ///
-/// Holds a persistent `ClientSession` and polls it cheaply (reusing one
+/// Holds a persistent `ACSession` and polls it cheaply (reusing one
 /// authenticated connection) while the window is open. Provisions the device on
 /// first run, persists it to the shared Keychain, and reloads widget timelines
 /// after a change.
@@ -160,7 +187,7 @@ final class DeviceStore {
     (UserDefaults.standard.object(forKey: "beepEnabled") as? Bool) ?? true
 
   private var device: StoredDevice?
-  @ObservationIgnored private var session: ClientSession?
+  @ObservationIgnored private var session: (any ACSession)?
   // The reading behind `snapshot`; seeding a `SetState` needs it.
   @ObservationIgnored private var lastState: ACState?
   @ObservationIgnored private let gate = Gate()
@@ -217,7 +244,7 @@ final class DeviceStore {
     device = SharedStore.loadDevice()
     snapshot = SharedStore.loadSnapshot()
     needsSetup = device == nil
-    if let device { session = ClientSession(credentials: device.credentials) }
+    if let device { session = Self.makeSession(for: device) }
     #if DEBUG
       // For store screenshots: `-DriftScreenshot cool` (or heat, dry, fan, auto) shows a
       // fixed reading in that mode, with no AC and no connection.
@@ -238,6 +265,14 @@ final class DeviceStore {
     }
     localNetworkMonitor.start(queue: DispatchQueue.global(qos: .utility))
     observeWidgetCommands()
+  }
+
+  private static func makeSession(for device: StoredDevice) -> any ACSession {
+    if device.isSimulated {
+      SimulatedAC()
+    } else {
+      ClientSession(credentials: device.credentials)
+    }
   }
 
   /// The widget can't connect while the app holds the device's only connection, so it
@@ -275,9 +310,14 @@ final class DeviceStore {
 
   /// Run setup: find the AC, fetch its key with `cloudAccount`, and check it locally,
   /// retrying the step that failed on its own with growing pauses until it succeeds, it
-  /// fails in a way retrying can't fix, or the screen goes away.
+  /// fails in a way retrying can't fix, or the screen goes away. The demo account skips all
+  /// that and opens the simulated AC.
   func setup() {
     guard needsSetup, cloudAccount.isComplete else { return }
+    if cloudAccount.isDemo {
+      finishDemoSetup()
+      return
+    }
     autoSetup = true
     guard setupTask == nil else { return }
     setupTask = Task { [weak self] in await self?.retrySetup() }
@@ -297,6 +337,11 @@ final class DeviceStore {
   private func retrySetup() async {
     var failures = 0
     while !Task.isCancelled {
+      // Typed in while a retry waited.
+      if cloudAccount.isDemo {
+        finishDemoSetup()
+        return
+      }
       setupPhase = .running(
         SetupFlow.firstStep(knownDevice: foundDevice))
       do throws(SetupFailure) {
@@ -310,7 +355,7 @@ final class DeviceStore {
             if !Task.isCancelled { self?.foundDevice = device }
           })
         guard !Task.isCancelled else { return }
-        finishSetup(credentials)
+        finishSetup(StoredDevice(credentials: credentials, nickname: nil))
         return
       } catch {
         guard !Task.isCancelled else { return }
@@ -341,15 +386,20 @@ final class DeviceStore {
     }
   }
 
-  private func finishSetup(_ credentials: DeviceCredentials) {
+  private func finishDemoSetup() {
+    setupTask?.cancel()
+    SimulatedAC.reset()
+    finishSetup(SimulatedAC.device)
+  }
+
+  private func finishSetup(_ stored: StoredDevice) {
     setupTask = nil
     autoSetup = false
     foundDevice = nil
     cloudAccount = CloudAccount()
-    let stored = StoredDevice(credentials: credentials, nickname: nil)
     let saveStatus = SharedStore.saveDevice(stored)
     device = stored
-    session = ClientSession(credentials: credentials)
+    session = Self.makeSession(for: stored)
     needsSetup = false
     setupPhase = .idle
     // The session works from memory even if the Keychain write failed, but the
@@ -575,11 +625,16 @@ final class DeviceStore {
     if targetOverride == target { targetOverride = nil }
   }
 
+  /// Whether the AC could answer now: a real one needs a local network, a simulated one doesn't.
+  private var canReachAC: Bool {
+    localNetworkAvailable || device?.isSimulated == true
+  }
+
   private func poll() async {
     guard let session else { return }
     SharedStore.markAppLive()
     applyWidgetCommands()
-    guard localNetworkAvailable else {
+    guard canReachAC else {
       connection = .noLocalNetwork
       return
     }
@@ -612,7 +667,7 @@ final class DeviceStore {
   }
 
   private func runUser(
-    isChange: Bool, _ operation: @escaping @Sendable (ClientSession) async throws -> ACState
+    isChange: Bool, _ operation: @escaping @Sendable (any ACSession) async throws -> ACState
   ) {
     Task { await perform(isChange: isChange, operation) }
   }
@@ -620,13 +675,13 @@ final class DeviceStore {
   /// Run `operation`, which must send absolute state so it can be repeated: once more on the
   /// same session, then once at the AC's new address if a search finds it has moved.
   private func perform(
-    isChange: Bool, _ operation: @Sendable (ClientSession) async throws -> ACState
+    isChange: Bool, _ operation: @Sendable (any ACSession) async throws -> ACState
   ) async {
     guard session != nil else {
       if isChange { withdrawChange() }
       return
     }
-    guard localNetworkAvailable else {
+    guard canReachAC else {
       connection = .noLocalNetwork
       if isChange { withdrawChange() }
       return
@@ -675,12 +730,12 @@ final class DeviceStore {
 
   /// Search the network for the AC by its id after its known address stops answering, and
   /// if it has moved, save the new address and return a session there.
-  private func relocate() async -> ClientSession? {
-    guard let known = device?.credentials else { return nil }
+  private func relocate() async -> (any ACSession)? {
+    guard let known = device else { return nil }
     lastRelocate = Date()
     guard let found = await DeviceSearch.relocate(known),
       // Forgotten, or set up again, while the search listened.
-      var moved = device, moved.credentials.id == known.id
+      var moved = device, moved.credentials.id == known.credentials.id
     else { return nil }
     Logger(subsystem: "cc.hafa.Drift", category: "app").info(
       "AC moved to \(found.ip, privacy: .private):\(found.port)")
@@ -689,7 +744,7 @@ final class DeviceStore {
     SharedStore.saveDevice(moved)
     device = moved
     let previous = session
-    let relocated = ClientSession(credentials: moved.credentials)
+    let relocated = Self.makeSession(for: moved)
     session = relocated
     await previous?.disconnect()
     return relocated

@@ -1,7 +1,9 @@
-Drift controls a Midea Wi-Fi air conditioner directly over the local network, so it needs a Midea air conditioner on the same Wi-Fi network as the device under review. Without one, setup can't find a device and the control screen can't be reached.
+To get in: on the Set Up screen, enter demo as the email, leave the password empty or type anything, and press Set Up. This opens every control and widget on a simulated air conditioner, without contacting Midea or the network. The simulated air conditioner starts turned off: press the power button or pick any mode to turn it on. The temperature and fan controls are locked until then. The demo account is there for App Review and needs no hardware. To return to Set Up, choose Forget This AC on the iPhone or Forget This Device on the Mac.
 
-The attached video shows the app (left) turning a real air conditioner on, changing its mode and temperature, and turning it off (right).
+With any other account, Drift controls a real Midea Wi-Fi air conditioner directly over the local network, so it needs one on the same Wi-Fi network.
+
+The attached video shows the iPhone simulator (left) controlling a real air conditioner (right): turning it on, changing its mode and temperature, and turning it off.
 
 During setup the app signs in to the user's own Midea account, once, to fetch the air conditioner's local key; the email and password go only to Midea and are never stored. After setup the app talks only to the air conditioner over the local network. It asks for local network access to find and reach the air conditioner.
 
-The app has no accounts, ads, analytics or in-app purchases.
+Apart from the demo account, the app has no accounts of its own, and no ads, analytics or in-app purchases.

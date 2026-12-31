@@ -78,6 +78,7 @@ struct Snapshot: Codable {
 /// usually can't fetch itself while the app holds the device's single connection).
 enum SharedStore {
   private static let snapshotKey = "snapshot"
+  private static let simulatedReadingKey = "simulatedReading"
   private static let appLastSeenKey = "appLastSeen"
   private static let commandsKey = "widgetCommands"
   private static let appConnectedKey = "appConnected"
@@ -129,11 +130,29 @@ enum SharedStore {
     return try? JSONDecoder().decode(Snapshot.self, from: data)
   }
 
+  /// The simulated AC's own state; nil until something changes it. Separate from the snapshot,
+  /// which can hold a guess at a change that hasn't landed.
+  static var simulatedReading: Snapshot? {
+    get {
+      groupDefaults.data(forKey: simulatedReadingKey).flatMap {
+        try? JSONDecoder().decode(Snapshot.self, from: $0)
+      }
+    }
+    set {
+      if let newValue, let data = try? JSONEncoder().encode(newValue) {
+        groupDefaults.set(data, forKey: simulatedReadingKey)
+      } else {
+        groupDefaults.removeObject(forKey: simulatedReadingKey)
+      }
+    }
+  }
+
   /// Forget the set-up device: drop its credentials and the shared snapshot so
   /// neither the app nor the widget shows a stale reading after disconnecting.
   static func clear() {
     Keychain.delete()
     groupDefaults.removeObject(forKey: snapshotKey)
+    simulatedReading = nil
     groupDefaults.removeObject(forKey: commandsKey)
     markAppStopped()
   }

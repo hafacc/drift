@@ -13,11 +13,13 @@ enum DeviceSearch {
     try await Discovery.discover(timeout: timeout, unicastTargets: localSubnetHosts())
   }
 
-  /// Search for the AC `known` describes by its id, returning its credentials at the new
-  /// address if it answers from somewhere else.
-  static func relocate(_ known: DeviceCredentials, timeout: TimeInterval = 4) async
+  /// Search for the AC `device` describes by its id, returning its credentials at the new
+  /// address if it answers from somewhere else. A simulated AC is never searched for.
+  static func relocate(_ device: StoredDevice, timeout: TimeInterval = 4) async
     -> DeviceCredentials?
   {
+    guard !device.isSimulated else { return nil }
+    let known = device.credentials
     guard let found = try? await discover(timeout: timeout),
       let match = found.first(where: { $0.id == known.id }),
       match.ip != known.ip || match.port != known.port
