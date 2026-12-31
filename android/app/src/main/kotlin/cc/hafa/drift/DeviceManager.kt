@@ -145,7 +145,12 @@ class DeviceManager(context: Context) {
         )
     }
 
-    suspend fun refresh(): Reachability = mutex.withLock { reachLocked { it.refresh() } }
+    /**
+     * Read the AC's state. In this and the changes below, `searchEarly` looks for a new address
+     * after one failed try, for a caller with only a few seconds.
+     */
+    suspend fun refresh(searchEarly: Boolean = false): Reachability =
+        mutex.withLock { reachLocked(searchEarly) { it.refresh() } }
 
     /** Like [refresh], but skips (returns null) when another op holds the lock — for
      *  a background poll that shouldn't queue behind, or delay, a user action. */
@@ -159,12 +164,12 @@ class DeviceManager(context: Context) {
     }
 
     /** Flip power from the first reading, sending that same absolute value on every retry. */
-    suspend fun togglePower(): Reachability {
+    suspend fun togglePower(searchEarly: Boolean = false): Reachability {
         val beep = store.beepEnabled()
         return mutex.withLock {
             // Chosen once, so a retry after a lost reply doesn't flip power back.
             var desiredPowerOn: Boolean? = null
-            reachLocked { client ->
+            reachLocked(searchEarly) { client ->
                 val powerOn = desiredPowerOn ?: !client.refresh().powerOn
                 desiredPowerOn = powerOn
                 client.update { state -> state.beep = beep; state.powerOn = powerOn }
@@ -176,11 +181,11 @@ class DeviceManager(context: Context) {
      * Step the setpoint by [delta] degrees from the first reading, sending that same absolute
      * value on every retry; does nothing while the AC is off or in fan-only mode.
      */
-    suspend fun stepTemperature(delta: Int): Reachability {
+    suspend fun stepTemperature(delta: Int, searchEarly: Boolean = false): Reachability {
         val beep = store.beepEnabled()
         return mutex.withLock {
             var desiredTarget: Double? = null
-            reachLocked { client ->
+            reachLocked(searchEarly) { client ->
                 val target = desiredTarget ?: run {
                     val reading = client.refresh()
                     if (!reading.powerOn || reading.mode == OperationalMode.FAN_ONLY) return@reachLocked reading
@@ -192,10 +197,10 @@ class DeviceManager(context: Context) {
         }
     }
 
-    suspend fun apply(change: (SetState) -> Unit): Reachability {
+    suspend fun apply(searchEarly: Boolean = false, change: (SetState) -> Unit): Reachability {
         val beep = store.beepEnabled()
         return mutex.withLock {
-            reachLocked { client -> client.update { state -> state.beep = beep; change(state) } }
+            reachLocked(searchEarly) { client -> client.update { state -> state.beep = beep; change(state) } }
         }
     }
 
@@ -250,10 +255,10 @@ class DeviceManager(context: Context) {
 
     /**
      * Search [network] for ACs: a broadcast, plus a probe to every other address on its subnet,
-     * since some modules answer only a probe sent to their own address. Blocks while it listens.
+     * since some modules answer only a probe sent to their own address. Blocks for [listenMs].
      */
-    fun discoverOn(network: Network): List<DiscoveredDevice> =
-        Discovery.discover(unicastTargets = subnetHosts(network))
+    fun discoverOn(network: Network, listenMs: Int = SEARCH_MS): List<DiscoveredDevice> =
+        Discovery.discover(listenMs, subnetHosts(network))
 
     /** Every other host address on [network]'s IPv4 subnet, or none when the subnet is large or unknown. */
     private fun subnetHosts(network: Network): List<InetAddress> {
@@ -316,7 +321,7 @@ class DeviceManager(context: Context) {
         }
     }
 
-    private suspend fun reachLocked(op: (MideaClient) -> ACState): Reachability {
+    private suspend fun reachLocked(searchEarly: Boolean = false, op: (MideaClient) -> ACState): Reachability {
         // A reach is starting: cancel any pending idle-release so we never drop the slot
         // mid-use, and re-arm it once we're done (finally) so it frees after a lull.
         cancelIdleRelease()
@@ -331,7 +336,7 @@ class DeviceManager(context: Context) {
             // rather than the AC being absent, and skip the reach entirely.
             val wifi = currentWifiNetwork() ?: return Reachability.NoWifi
             ensureClient(creds)
-            return pinnedToWifi(wifi) { reachViaBoundNetwork(creds, op) }
+            return pinnedToWifi(wifi) { reachViaBoundNetwork(creds, searchEarly, op) }
         } finally {
             lastReachAt = SystemClock.elapsedRealtime()
             armIdleRelease()
@@ -405,6 +410,7 @@ class DeviceManager(context: Context) {
 
     private suspend fun reachViaBoundNetwork(
         creds: DeviceCredentials,
+        searchEarly: Boolean,
         op: (MideaClient) -> ACState,
     ): Reachability {
         // Step 1 — reach the AC at its last-known address. Most often it's still there
@@ -414,13 +420,11 @@ class DeviceManager(context: Context) {
         // the direct connection a few times with backoff before paying for discovery —
         // reconnecting to the known address is cheaper and far more reliable than a
         // broadcast probe from a freshly-spawned process, which is easily lost.
-        attempt(op)?.let { return online(it) }
-        var backoff = BUSY_BACKOFF_MS
-        repeat(BUSY_RETRIES) {
-            delay(backoff)
-            attempt(op)?.let { return online(it) }
-            backoff *= 2
+        val earlySearch = suspend {
+            val found = locate(creds, EARLY_SEARCH_MS)
+            if (found != null && found != creds) rebuildClient(found)
         }
+        firstTries(earlySearch.takeIf { searchEarly }) { attempt(op) }?.let { return online(it) }
 
         // Step 2 — the known address never answered. UDP fan-out to discover where it
         // moved (different network or DHCP lease); retry the broadcast a few rounds since
@@ -504,11 +508,12 @@ class DeviceManager(context: Context) {
      * Discover the device on the current network; if its address changed, persist and
      * return the update. Returns null if it isn't present on this network.
      */
-    private suspend fun locate(creds: DeviceCredentials): DeviceCredentials? =
+    private suspend fun locate(creds: DeviceCredentials, listenMs: Int = SEARCH_MS): DeviceCredentials? =
         withContext(Dispatchers.IO) {
             val wifi = currentWifiNetwork()
             val match = withMulticastLock {
-                runCatching { if (wifi != null) discoverOn(wifi) else Discovery.discover() }.getOrNull()
+                runCatching { if (wifi != null) discoverOn(wifi, listenMs) else Discovery.discover(listenMs) }
+                    .getOrNull()
                     ?.firstOrNull { it.id == creds.id }
             } ?: return@withContext null
             val moved = creds.copy(ip = match.ip, port = match.port)
@@ -533,7 +538,7 @@ class DeviceManager(context: Context) {
         }
     }
 
-    private companion object {
+    internal companion object {
         // Snappy ceilings so a stale address fails fast into rediscovery; a warm
         // reused session answers well under these anyway.
         const val CONNECT_TIMEOUT_MS = 2500
@@ -558,8 +563,32 @@ class DeviceManager(context: Context) {
         // from a cold-woken radio is easily lost, so one empty round isn't conclusive.
         const val LOCATE_ATTEMPTS = 2
         const val LOCATE_BACKOFF_MS = 250L
+        // How long one search listens for replies.
+        const val SEARCH_MS = 4_000
+        // Short enough that a timed-out try, this search and a cold connect fit the widget's 8 s.
+        const val EARLY_SEARCH_MS = 2_000
         // Subnets swept host by host during discovery: from a /22 (about a thousand hosts) down.
         const val MIN_SWEPT_PREFIX = 22
         const val MAX_SWEPT_PREFIX = 30
     }
+}
+
+/**
+ * Run [attempt] until it returns a result, up to three times with growing pauses, or null if none
+ * does. An [earlySearch] runs after the first failure and is followed by an extra try.
+ */
+internal suspend fun <T : Any> firstTries(earlySearch: (suspend () -> Unit)?, attempt: suspend () -> T?): T? {
+    attempt()?.let { return it }
+    if (earlySearch != null) {
+        // Listening for replies also gives a busy AC time to free its slot.
+        earlySearch()
+        attempt()?.let { return it }
+    }
+    var backoff = DeviceManager.BUSY_BACKOFF_MS
+    repeat(DeviceManager.BUSY_RETRIES) {
+        delay(backoff)
+        attempt()?.let { return it }
+        backoff *= 2
+    }
+    return null
 }
